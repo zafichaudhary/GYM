@@ -42,6 +42,11 @@ async function getConnection() {
     if (!pgPool) {
       const { Pool } = require('pg');
       const connStr = process.env.DATABASE_URL.trim();
+      if (connStr.includes('[YOUR-DATABASE-PASSWORD]') || connStr.includes('[YOUR-PASSWORD]')) {
+        throw new Error(
+          'Supabase DATABASE_URL still contains [YOUR-DATABASE-PASSWORD]. Replace it with your actual Supabase database password in Vercel Environment Variables and Redeploy.'
+        );
+      }
       const isLocal = connStr.includes('localhost') || connStr.includes('127.0.0.1');
       pgPool = new Pool({
         connectionString: connStr,
@@ -52,6 +57,12 @@ async function getConnection() {
       });
     }
     return { mode: 'postgres', client: pgPool };
+  }
+
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    throw new Error(
+      'DATABASE_URL is not set in Vercel Environment Variables. Add your Supabase PostgreSQL Transaction Pooler URI as DATABASE_URL in Vercel Project Settings -> Environment Variables, then Redeploy.'
+    );
   }
 
   if (!sqliteDb) {
@@ -409,7 +420,10 @@ async function initDb() {
     initPromise = (async () => {
       await createTables();
       await seedInitialData();
-    })();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
   }
   return initPromise;
 }

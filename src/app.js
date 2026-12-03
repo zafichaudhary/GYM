@@ -31,7 +31,7 @@ app.use(async (req, res, next) => {
   }
 });
 
-const PUBLIC_DIR = path.join(process.cwd(), 'public');
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 app.use(express.static(PUBLIC_DIR));
 
 function getAdminPassword() {
