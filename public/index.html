@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gym Automation System — Pakistan (PKR)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap hidden">
+    <div class="card login-card">
+      <div class="brand" style="margin-bottom: 18px;">
+        <div class="brand-icon">G</div>
+        <div>
+          <div class="brand-title">Gym Automation System</div>
+          <div class="brand-sub">Pakistan · PKR · Database Connected</div>
+        </div>
+      </div>
+      <form id="loginForm">
+        <div class="field" style="margin-bottom: 12px;">
+          <label for="loginPassword">Admin Password</label>
+          <input id="loginPassword" type="password" class="input" placeholder="Enter admin password" required />
+        </div>
+        <div id="defaultPassHint" class="pill pill-maroon hidden" style="margin-bottom: 12px; width: 100%; justify-content: center;">
+          Default local password: <span class="mono">admin123</span>
+        </div>
+        <div id="loginError" class="pill pill-expired hidden" style="margin-bottom: 12px; width: 100%; justify-content: center;"></div>
+        <button type="submit" class="btn btn-primary" style="width: 100%; padding: 11px;">Sign In to Dashboard</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APP VIEW -->
+  <div id="appView" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon">IF</div>
+          <div>
+            <div class="brand-title" id="headerGymName">Iron Fit Gym Pakistan</div>
+            <div class="brand-sub">
+              <span id="dbBadge" class="pill pill-maroon">Database Connected</span>
+              <span id="todayLabel" style="margin-left: 6px;"></span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" onclick="switchTab('members'); document.getElementById('newMemberName').focus();">+ Join Member</button>
+          <button class="btn btn-outline" onclick="loadDashboard()">Refresh</button>
+          <button class="btn btn-outline" onclick="logout()">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- NAV TABS -->
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')">
+          Overview &amp; 8 AM Report
+        </button>
+        <button class="tab-btn" data-tab="members" onclick="switchTab('members')">
+          Gym Members <span class="tab-count" id="tabMembersCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="payments" onclick="switchTab('payments')">
+          Online Payments &amp; Verify <span class="tab-count" id="tabVerifyCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="automations" onclick="switchTab('automations')">
+          WhatsApp &amp; Automations <span class="tab-count" id="tabExpiringCount">0</span>
+        </button>
+        <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">
+          Settings, Wallets &amp; Plans
+        </button>
+      </div>
+
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel">
+        <div id="verifyAlertBanner" class="card hidden" style="margin-bottom: 16px; border-color: #93c5fd; background: #eff6ff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div>
+              <strong style="color:#1e40af;">Online Payment Verification Waiting!</strong>
+              <div style="font-size:13px; color:#1e3a8a;" id="verifyAlertText"></div>
+            </div>
+            <button class="btn btn-primary btn-sm" onclick="switchTab('payments')">Review &amp; Approve Now</button>
+          </div>
+        </div>
+
+        <div class="grid-4" style="margin-bottom: 18px;">
+          <div class="card">
+            <div class="card-title">Active Members <span class="pill pill-paid">PAID</span></div>
+            <div class="kpi-value green" id="kpiActive">0</div>
+            <div class="progress-track"><div id="barActive" class="progress-fill" style="background:#16a34a; width:0%"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Expired Members <span class="pill pill-expired">DUE</span></div>
+            <div class="kpi-value red" id="kpiExpired">0</div>
+            <div class="progress-track"><div id="barExpired" class="progress-fill" style="background:#dc2626; width:0%"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Pending Payments <span class="pill pill-pending">PKR</span></div>
+            <div class="kpi-value amber" id="kpiPending">Rs. 0</div>
+            <div class="progress-track"><div id="barPending" class="progress-fill" style="background:#d97706; width:0%"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Collected Revenue <span class="pill pill-maroon">TOTAL</span></div>
+            <div class="kpi-value maroon" id="kpiRevenue">Rs. 0</div>
+            <div class="progress-track"><div id="barRevenue" class="progress-fill" style="background:#7b113a; width:75%"></div></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Daily 8 AM Report Card (from Reel) -->
+          <div class="card">
+            <div class="card-title">
+              <span>Daily Owner Report</span>
+              <span class="pill pill-maroon">Auto 08:00 AM PKT</span>
+            </div>
+            <div class="report-box">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <div>
+                  <div class="report-time">08:00 AM</div>
+                  <div style="font-size:12px; color:var(--muted);" id="reportDateLabel">Daily Gym Summary</div>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="triggerDailyReport()">Send 8 AM Report Now</button>
+              </div>
+              <div style="display:grid; gap:10px; font-size:14px;">
+                <div style="display:flex; justify-content:space-between;"><span>Active Members</span><strong id="repActive">0</strong></div>
+                <div style="display:flex; justify-content:space-between;"><span>Expired Members</span><strong id="repExpired">0</strong></div>
+                <div style="display:flex; justify-content:space-between;"><span>Pending Payments</span><strong id="repPending">Rs. 0</strong></div>
+                <div style="display:flex; justify-content:space-between;"><span>Online Verifications Waiting</span><strong id="repVerifying">0</strong></div>
+              </div>
+              <div id="dailyReportWaBox" class="hidden" style="margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+                <a id="dailyReportWaLink" href="#" target="_blank" class="btn btn-green btn-sm" style="width:100%;">Open Owner WhatsApp with Report</a>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2-Day Expiry Queue -->
+          <div class="card">
+            <div class="card-title">
+              <span>Expiring Within 2 Days</span>
+              <button class="btn btn-outline btn-sm" onclick="triggerTwoDayReminders()">Run 2-Day Reminders</button>
+            </div>
+            <div id="overviewExpiringList" style="display:grid; gap:10px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MEMBERS -->
+      <section id="tab-members" class="tab-panel hidden">
+        <!-- New Member Card (exact match to Reel's NEW MEMBER card) -->
+        <div class="card" style="margin-bottom: 18px;">
+          <div class="card-title">
+            <span id="newMemberCardHeading">NEW MEMBER · IRON FIT GYM</span>
+            <span class="pill pill-maroon">Saves Directly to Database</span>
+          </div>
+          <form id="newMemberForm">
+            <div class="form-grid">
+              <div class="field">
+                <label>Full Name *</label>
+                <input id="newMemberName" type="text" class="input" placeholder="e.g. Hamza Ali" required />
+              </div>
+              <div class="field">
+                <label>WhatsApp Number (Pakistan) *</label>
+                <input id="newMemberPhone" type="text" class="input" placeholder="0300-1234567" required />
+              </div>
+              <div class="field">
+                <label>Membership Plan</label>
+                <select id="newMemberPlan" class="select"></select>
+              </div>
+              <div class="field">
+                <label>Payment Method (Online Priority)</label>
+                <select id="newMemberMethod" class="select">
+                  <option value="JazzCash">JazzCash (Online Wallet)</option>
+                  <option value="EasyPaisa">EasyPaisa (Online Wallet)</option>
+                  <option value="SadaPay / NayaPay">SadaPay / NayaPay (Wallet)</option>
+                  <option value="Bank App (Raast / IBFT)">Bank App (Raast / IBFT)</option>
+                  <option value="Online Gateway">Online Card / Gateway</option>
+                  <option value="Cash">Cash at Reception</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Initial Status</label>
+                <select id="newMemberStatus" class="select">
+                  <option value="PAID">PAID</option>
+                  <option value="PENDING">PENDING (Will Pay Online)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>TID / Reference (Optional)</label>
+                <input id="newMemberRef" type="text" class="input" placeholder="e.g. JC-882194" />
+              </div>
+            </div>
+            <div style="margin-top: 14px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+              <button type="submit" class="btn btn-primary" id="joinGymBtn">JOIN GYM</button>
+              <a id="welcomeWaBtn" href="#" target="_blank" class="btn btn-green hidden">Send Welcome + Online Pay Link on WhatsApp</a>
+            </div>
+          </form>
+        </div>
+
+        <!-- Members Table -->
+        <div class="card">
+          <div class="card-title" style="flex-wrap:wrap;">
+            <span>Gym Members</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="memberSearch" type="text" class="input" style="width:220px; padding:7px 11px;" placeholder="Search name or phone..." oninput="renderMembers()" />
+              <select id="memberFilter" class="select" style="width:160px; padding:7px 11px;" onchange="renderMembers()">
+                <option value="ALL">All Status</option>
+                <option value="PAID">PAID</option>
+                <option value="VERIFYING">VERIFYING</option>
+                <option value="PENDING">PENDING</option>
+                <option value="EXPIRED">EXPIRED</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name &amp; WhatsApp</th>
+                  <th>Plan &amp; Fee (PKR)</th>
+                  <th>Valid Till</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="membersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PAYMENTS & ONLINE VERIFICATION -->
+      <section id="tab-payments" class="tab-panel hidden">
+        <div class="card" style="margin-bottom: 18px;">
+          <div class="card-title">
+            <span>Pending Online Wallet / Banking Approvals</span>
+            <span class="pill pill-verifying">1-Click Verify</span>
+          </div>
+          <div id="verifyingPaymentsList" style="display:grid; gap:12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">All Payments Ledger (PKR)</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Member</th>
+                  <th>Plan</th>
+                  <th>Amount</th>
+                  <th>Method &amp; TID</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="paymentsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: AUTOMATIONS & WHATSAPP -->
+      <section id="tab-automations" class="tab-panel hidden">
+        <div class="grid-2" style="margin-bottom: 18px;">
+          <div class="card">
+            <div class="card-title">Automation Switches</div>
+            <div style="display:grid; gap:16px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                <div>
+                  <strong>2-Day Expiry WhatsApp Reminder</strong>
+                  <div style="font-size:12.5px; color:var(--muted);">Plan khatam hone se 2 din pehle member ko online renewal link bheje</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="toggleReminder" onchange="saveAutomationToggles()" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                <div>
+                  <strong>Daily 08:00 AM Owner Report</strong>
+                  <div style="font-size:12.5px; color:var(--muted);">Roz subah 8 baje Active, Expired &amp; Pending PKR report</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="toggleDailyReport" onchange="saveAutomationToggles()" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                <div>
+                  <strong>Auto-Mark Expired Members</strong>
+                  <div style="font-size:12.5px; color:var(--muted);">Valid Till date guzarne par status khud EXPIRED ho jaye</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="toggleAutoExpire" onchange="saveAutomationToggles()" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Run Automations Manually</div>
+            <div style="display:grid; gap:10px;">
+              <button class="btn btn-primary" onclick="triggerTwoDayReminders()">Prepare / Send 2-Day Expiry Reminders</button>
+              <button class="btn btn-outline" onclick="triggerDailyReport()">Generate 08:00 AM Owner Report Now</button>
+              <button class="btn btn-outline" onclick="triggerExpireCheck()">Check &amp; Mark Expired Membersheets</button>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px;">
+                Tip: Agar Meta WhatsApp Cloud API keys `.env` mein nahi lagayein to system bilkul FREE 1-click WhatsApp links generate karta hai.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Notification &amp; Automation Logs</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Type</th>
+                  <th>Member / Owner</th>
+                  <th>Status</th>
+                  <th>Message Preview</th>
+                </tr>
+              </thead>
+              <tbody id="logsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: SETTINGS, WALLETS & PLANS -->
+      <section id="tab-settings" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">Gym Profile &amp; Online Receiving Accounts (PKR)</div>
+            <form id="settingsForm" style="display:grid; gap:12px;">
+              <div class="form-grid">
+                <div class="field"><label>Gym Name</label><input id="setGymName" class="input" required /></div>
+                <div class="field"><label>Owner Name</label><input id="setOwnerName" class="input" required /></div>
+                <div class="field"><label>Owner WhatsApp (923...)</label><input id="setOwnerWa" class="input" required /></div>
+                <div class="field"><label>Owner Email</label><input id="setOwnerEmail" class="input" /></div>
+              </div>
+              <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;" />
+              <div style="font-size:12px; font-weight:700; color:var(--maroon);">ONLINE MOBILE WALLETS (Shown on Member Renewal Page)</div>
+              <div class="form-grid">
+                <div class="field"><label>JazzCash Number</label><input id="setJcNum" class="input" /></div>
+                <div class="field"><label>JazzCash Account Title</label><input id="setJcTitle" class="input" /></div>
+                <div class="field"><label>EasyPaisa Number</label><input id="setEpNum" class="input" /></div>
+                <div class="field"><label>EasyPaisa Account Title</label><input id="setEpTitle" class="input" /></div>
+              </div>
+              <div class="field"><label>SadaPay / NayaPay Details</label><input id="setNayaSada" class="input" /></div>
+              <hr style="border:none; border-top:1px solid var(--border); margin:4px 0;" />
+              <div style="font-size:12px; font-weight:700; color:var(--maroon);">ONLINE BANKING APP (IBFT / RAAST) &amp; GATEWAY</div>
+              <div class="form-grid">
+                <div class="field"><label>Bank Name</label><input id="setBankName" class="input" /></div>
+                <div class="field"><label>Account Title</label><input id="setBankTitle" class="input" /></div>
+                <div class="field"><label>IBAN</label><input id="setBankIban" class="input" /></div>
+                <div class="field"><label>Raast ID</label><input id="setRaastId" class="input" /></div>
+              </div>
+              <div class="field">
+                <label>Optional Safepay / PayFast Checkout URL</label>
+                <input id="setSafepayUrl" class="input" placeholder="https://..." />
+              </div>
+              <button type="submit" class="btn btn-primary">Save Gym &amp; Payment Settings</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Membership Plans (PKR)</div>
+            <form id="newPlanForm" class="form-grid" style="margin-bottom: 16px;">
+              <div class="field"><label>Plan Name</label><input id="planName" class="input" placeholder="e.g. 3 Months" required /></div>
+              <div class="field"><label>Days</label><input id="planDays" type="number" class="input" placeholder="90" required /></div>
+              <div class="field"><label>Fee (PKR)</label><input id="planPrice" type="number" class="input" placeholder="8000" required /></div>
+              <div class="field" style="display:flex; align-items:end;"><button type="submit" class="btn btn-primary" style="width:100%;">Add Plan</button></div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Plan</th><th>Duration</th><th>Price (PKR)</th><th>Action</th></tr>
+                </thead>
+                <tbody id="plansTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- PAY / MARK PAID MODAL -->
+  <div id="payModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="margin:0;">Record / Renew Payment</h3>
+        <button class="btn btn-outline btn-sm" onclick="closePayModal()">Close</button>
+      </div>
+      <div id="payModalMemberInfo" style="margin-bottom:14px; font-size:13.5px; color:var(--muted);"></div>
+      <form id="payModalForm" style="display:grid; gap:12px;">
+        <input type="hidden" id="payMemberId" />
+        <div class="field">
+          <label>Select Plan</label>
+          <select id="payPlanId" class="select"></select>
+        </div>
+        <div class="field">
+          <label>Payment Method</label>
+          <select id="payMethod" class="select">
+            <option value="JazzCash">JazzCash (Online Wallet)</option>
+            <option value="EasyPaisa">EasyPaisa (Online Wallet)</option>
+            <option value="SadaPay / NayaPay">SadaPay / NayaPay</option>
+            <option value="Bank App (Raast / IBFT)">Bank App (Raast / IBFT)</option>
+            <option value="Online Gateway">Online Gateway (Safepay / Card)</option>
+            <option value="Cash">Cash at Reception</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Transaction ID / Reference (Optional for Cash)</label>
+          <input id="payRefId" class="input" placeholder="e.g. TID-9837412" />
+        </div>
+        <div style="display:flex; gap:10px;">
+          <button type="submit" class="btn btn-primary" style="flex:1;">Confirm &amp; Mark PAID</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

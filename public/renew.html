@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Online Gym Fee &amp; Renewal Portal (Pakistan)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="renew-shell">
+    <div id="loadingBox" class="card" style="text-align:center;">Loading your membership details...</div>
+    <div id="errorBox" class="card hidden" style="text-align:center; color:var(--red);"></div>
+
+    <div id="portalBox" class="hidden" style="display:grid; gap:16px;">
+      <!-- Member Card -->
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:start; gap:10px; flex-wrap:wrap;">
+          <div>
+            <div class="pill pill-maroon" id="gymNameBadge">IRON FIT GYM</div>
+            <h2 style="margin:8px 0 4px;" id="memberNameTitle">Member</h2>
+            <div style="font-size:13px; color:var(--muted);" class="mono" id="memberPhoneText"></div>
+          </div>
+          <div id="memberStatusPill"></div>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; margin-top:16px; background:var(--surface-soft); padding:12px; border-radius:12px;">
+          <div>
+            <div style="font-size:11.5px; color:var(--muted);">CURRENT PLAN</div>
+            <strong id="memberPlanText">-</strong>
+          </div>
+          <div>
+            <div style="font-size:11.5px; color:var(--muted);">VALID TILL</div>
+            <strong id="memberValidTill">-</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 1: Select Plan -->
+      <div class="card">
+        <div class="card-title">1. Select Plan to Renew (PKR)</div>
+        <div class="field">
+          <select id="renewPlanSelect" class="select"></select>
+        </div>
+      </div>
+
+      <!-- Step 2: Online Payment Methods (Pakistan) -->
+      <div class="card">
+        <div class="card-title">
+          <span>2. Pay Online (Wallet / Bank App)</span>
+          <span class="pill pill-paid">Instant Online</span>
+        </div>
+
+        <div class="method-tabs">
+          <button type="button" class="method-tab active" data-cat="WALLET" onclick="selectPayCategory('WALLET')">
+            Mobile Wallets<br/><span style="font-size:11px; font-weight:500;">JazzCash / EasyPaisa</span>
+          </button>
+          <button type="button" class="method-tab" data-cat="BANK" onclick="selectPayCategory('BANK')">
+            Banking App<br/><span style="font-size:11px; font-weight:500;">Raast / IBFT</span>
+          </button>
+          <button type="button" class="method-tab" data-cat="CASH" onclick="selectPayCategory('CASH')">
+            Cash at Gym<br/><span style="font-size:11px; font-weight:500;">Reception</span>
+          </button>
+        </div>
+
+        <!-- WALLET ACCOUNTS -->
+        <div id="panel-WALLET">
+          <div class="account-box">
+            <div>
+              <strong>JazzCash</strong>
+              <div style="font-size:13px;" class="mono" id="jcNumText"></div>
+              <div style="font-size:12px; color:var(--muted);" id="jcTitleText"></div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyField('jcNumText')">Copy Number</button>
+          </div>
+          <div class="account-box">
+            <div>
+              <strong>EasyPaisa</strong>
+              <div style="font-size:13px;" class="mono" id="epNumText"></div>
+              <div style="font-size:12px; color:var(--muted);" id="epTitleText"></div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyField('epNumText')">Copy Number</button>
+          </div>
+          <div class="account-box">
+            <div>
+              <strong>SadaPay / NayaPay</strong>
+              <div style="font-size:13px;" class="mono" id="nayaSadaText"></div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyField('nayaSadaText')">Copy</button>
+          </div>
+          <div class="field" style="margin-top:10px;">
+            <label>Wallet Used</label>
+            <select id="walletMethodSelect" class="select">
+              <option value="JazzCash">JazzCash</option>
+              <option value="EasyPaisa">EasyPaisa</option>
+              <option value="SadaPay">SadaPay</option>
+              <option value="NayaPay">NayaPay</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- BANKING APP ACCOUNTS -->
+        <div id="panel-BANK" class="hidden">
+          <div class="account-box">
+            <div>
+              <strong id="bankNameText">Bank</strong>
+              <div style="font-size:12.5px; color:var(--muted);" id="bankTitleText"></div>
+              <div style="font-size:13px; margin-top:4px;" class="mono" id="bankIbanText"></div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyField('bankIbanText')">Copy IBAN</button>
+          </div>
+          <div class="account-box">
+            <div>
+              <strong>Raast ID</strong>
+              <div style="font-size:13px;" class="mono" id="raastIdText"></div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="copyField('raastIdText')">Copy Raast</button>
+          </div>
+          <div class="field" style="margin-top:10px;">
+            <label>Banking App Used</label>
+            <select id="bankMethodSelect" class="select">
+              <option value="Bank App (Raast)">Online Banking App (Raast)</option>
+              <option value="Bank App (IBFT)">Online Banking App (IBFT Transfer)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- CASH -->
+        <div id="panel-CASH" class="hidden">
+          <div class="account-box">
+            <div>
+              <strong>Pay Cash at Gym Reception</strong>
+              <div style="font-size:12.5px; color:var(--muted);">Aap gym reception par cash jama karwa sakte hain. Online wallet/banking zyada tez aur recommended hai.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional Safepay / Gateway link -->
+        <div id="gatewayBox" class="hidden" style="margin-top:12px;">
+          <a id="safepayLink" href="#" target="_blank" class="btn btn-green" style="width:100%;">Pay Directly via Online Card / Checkout</a>
+        </div>
+      </div>
+
+      <!-- Step 3: Submit Payment Proof -->
+      <form id="renewSubmitForm" class="card" style="display:grid; gap:12px;">
+        <div class="card-title">3. Confirm Your Payment</div>
+        <div id="tidFieldWrap" class="field">
+          <label>Transaction ID (TID / Reference Number) *</label>
+          <input id="renewTidInput" class="input" placeholder="e.g. 0987654321 or IBFT-5512" />
+        </div>
+        <div id="proofUploadWrap" class="field">
+          <label>Payment Screenshot (Optional)</label>
+          <input id="renewProofFile" type="file" accept="image/*" class="input" />
+        </div>
+        <div class="field">
+          <label>Note (Optional)</label>
+          <input id="renewNoteInput" class="input" placeholder="e.g. Sent from my Meezan App" />
+        </div>
+        <button type="submit" id="renewSubmitBtn" class="btn btn-primary" style="padding:12px;">Submit Payment for Instant Verification</button>
+      </form>
+
+      <!-- Success Box -->
+      <div id="renewSuccessBox" class="card hidden" style="border-color:#86efac; background:#f0fdf4;">
+        <h3 style="margin:0 0 6px; color:#166534;">Payment Submitted ✓</h3>
+        <p style="margin:0 0 12px; font-size:13.5px; color:#15803d;">
+          Aapki payment detail database mein save ho gayi hai. Admin verify karte hi aapka status <strong>PAID ✓</strong> ho jayega.
+        </p>
+        <a id="notifyOwnerWaBtn" href="#" target="_blank" class="btn btn-green" style="width:100%;">Notify Gym Owner on WhatsApp</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/renew.js"></script>
+</body>
+</html>
