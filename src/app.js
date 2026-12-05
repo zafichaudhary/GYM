@@ -20,8 +20,11 @@ const app = express();
 app.use(express.json({ limit: '4mb' }));
 app.use(cookieParser());
 
-// Ensure DB schema + seed are initialized before handling requests
-app.use(async (req, res, next) => {
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+app.use(express.static(PUBLIC_DIR));
+
+// Ensure DB schema + seed are initialized before handling API requests
+app.use('/api', async (req, res, next) => {
   try {
     await db.initDb();
     next();
@@ -30,9 +33,6 @@ app.use(async (req, res, next) => {
     res.status(500).json({ error: 'Database initialization failed', detail: err.message });
   }
 });
-
-const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
-app.use(express.static(PUBLIC_DIR));
 
 function getAdminPassword() {
   return process.env.ADMIN_PASSWORD || 'admin123';

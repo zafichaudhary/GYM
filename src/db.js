@@ -47,14 +47,27 @@ async function getConnection() {
           'Supabase DATABASE_URL still contains [YOUR-DATABASE-PASSWORD]. Replace it with your actual Supabase database password in Vercel Environment Variables and Redeploy.'
         );
       }
+      let dbHostInfo = '';
+      try {
+        const parsed = new URL(connStr);
+        dbHostInfo = `${parsed.hostname}:${parsed.port || '5432'}`;
+        if (parsed.hostname.startsWith('db.') && parsed.hostname.endsWith('.supabase.co')) {
+          throw new Error(
+            `Direct Supabase host (${parsed.hostname}) uses IPv6 and times out on Vercel. Switch DATABASE_URL in Vercel to the IPv4 Pooler URI (aws-0-ap-northeast-1.pooler.supabase.com:6543 or :5432) and Redeploy.`
+          );
+        }
+      } catch (parseErr) {
+        if (parseErr.message.includes('Direct Supabase host')) throw parseErr;
+      }
       const isLocal = connStr.includes('localhost') || connStr.includes('127.0.0.1');
       pgPool = new Pool({
         connectionString: connStr,
         ssl: isLocal ? false : { rejectUnauthorized: false },
         max: Number(process.env.PG_POOL_MAX || 3),
         idleTimeoutMillis: 10000,
-        connectionTimeoutMillis: 10000,
+        connectionTimeoutMillis: 15000,
       });
+      pgPool.__dbHostInfo = dbHostInfo;
     }
     return { mode: 'postgres', client: pgPool };
   }
@@ -422,6 +435,9 @@ async function initDb() {
       await seedInitialData();
     })().catch((err) => {
       initPromise = null;
+      if (pgPool && pgPool.__dbHostInfo && !err.message.includes(pgPool.__dbHostInfo)) {
+        err.message = `${err.message} (host: ${pgPool.__dbHostInfo})`;
+      }
       throw err;
     });
   }
