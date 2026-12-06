@@ -23,7 +23,37 @@ app.use(cookieParser());
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 app.use(express.static(PUBLIC_DIR));
 
-// Ensure DB schema + seed are initialized before handling API requests
+// Auth & health routes do not need DB initialization to render the login screen
+app.post('/api/auth/login', (req, res) => {
+  const { password } = req.body || {};
+  if (!password || password !== getAdminPassword()) {
+    return res.status(401).json({ error: 'Ghalat password! Dobara try karein.' });
+  }
+  const token = signSession({ role: 'admin', exp: Date.now() + 7 * 24 * 60 * 60 * 1000 });
+  res.cookie('gym_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('gym_session');
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const token = req.cookies && req.cookies.gym_session;
+  const session = verifySession(token);
+  res.json({
+    authenticated: Boolean(session && session.role === 'admin'),
+    usingDefaultPassword: !process.env.ADMIN_PASSWORD,
+  });
+});
+
+// Ensure DB schema + seed are initialized before handling database-backed API requests
 app.use('/api', async (req, res, next) => {
   try {
     await db.initDb();
@@ -133,36 +163,6 @@ async function finalizePaidMembership({
     waLink: delivery.waLink,
   };
 }
-
-// ==================== AUTH ROUTES ====================
-app.post('/api/auth/login', (req, res) => {
-  const { password } = req.body || {};
-  if (!password || password !== getAdminPassword()) {
-    return res.status(401).json({ error: 'Ghalat password! Dobara try karein.' });
-  }
-  const token = signSession({ role: 'admin', exp: Date.now() + 7 * 24 * 60 * 60 * 1000 });
-  res.cookie('gym_session', token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-  res.json({ ok: true });
-});
-
-app.post('/api/auth/logout', (req, res) => {
-  res.clearCookie('gym_session');
-  res.json({ ok: true });
-});
-
-app.get('/api/auth/me', (req, res) => {
-  const token = req.cookies && req.cookies.gym_session;
-  const session = verifySession(token);
-  res.json({
-    authenticated: Boolean(session && session.role === 'admin'),
-    usingDefaultPassword: !process.env.ADMIN_PASSWORD,
-  });
-});
 
 // ==================== PUBLIC RENEWAL PORTAL APIs ====================
 app.get('/api/public/renew/:token', async (req, res) => {

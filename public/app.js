@@ -64,12 +64,26 @@ function showApp() {
 }
 
 async function checkAuthAndBoot() {
-  const me = await api('/api/auth/me');
-  if (me.authenticated) {
-    showApp();
-    await loadDashboard();
-  } else {
-    showLogin(me.usingDefaultPassword);
+  try {
+    const me = await api('/api/auth/me');
+    if (me.authenticated) {
+      showApp();
+      try {
+        await loadDashboard();
+      } catch (dashErr) {
+        showLogin(me.usingDefaultPassword);
+        const errBox = document.getElementById('loginError');
+        errBox.textContent = dashErr.message;
+        errBox.classList.remove('hidden');
+      }
+    } else {
+      showLogin(me.usingDefaultPassword);
+    }
+  } catch (err) {
+    showLogin(false);
+    const errBox = document.getElementById('loginError');
+    errBox.textContent = err.message;
+    errBox.classList.remove('hidden');
   }
 }
 

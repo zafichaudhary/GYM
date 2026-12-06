@@ -51,13 +51,16 @@ async function getConnection() {
       try {
         const parsed = new URL(connStr);
         dbHostInfo = `${parsed.hostname}:${parsed.port || '5432'}`;
-        if (parsed.hostname.startsWith('db.') && parsed.hostname.endsWith('.supabase.co')) {
+        if (
+          parsed.hostname.endsWith('.supabase.co') &&
+          !parsed.hostname.includes('pooler.supabase.com')
+        ) {
           throw new Error(
-            `Direct Supabase host (${parsed.hostname}) uses IPv6 and times out on Vercel. Switch DATABASE_URL in Vercel to the IPv4 Pooler URI (aws-0-ap-northeast-1.pooler.supabase.com:6543 or :5432) and Redeploy.`
+            `Wrong Supabase host (${parsed.hostname}). Use the IPv4 Transaction Pooler URI instead: postgresql://postgres.fsooxerlkkavjucmvsch:[PASSWORD]@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres`
           );
         }
       } catch (parseErr) {
-        if (parseErr.message.includes('Direct Supabase host')) throw parseErr;
+        if (parseErr.message.includes('Wrong Supabase host')) throw parseErr;
       }
       const isLocal = connStr.includes('localhost') || connStr.includes('127.0.0.1');
       pgPool = new Pool({
