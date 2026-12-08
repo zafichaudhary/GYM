@@ -77,7 +77,7 @@ async function getConnection() {
 
   if (process.env.VERCEL || process.env.VERCEL_ENV) {
     throw new Error(
-      'DATABASE_URL is not set in Vercel Environment Variables. Add your Supabase PostgreSQL Transaction Pooler URI as DATABASE_URL in Vercel Project Settings -> Environment Variables, then Redeploy.'
+      'Database is not configured on Vercel. Add SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY) in Vercel Environment Variables and Redeploy.'
     );
   }
 

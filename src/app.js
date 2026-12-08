@@ -5,6 +5,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 
 const db = require('./db');
+const repo = require('./repo');
 const automation = require('./automation');
 const {
   normalizePakistanPhone,
@@ -23,7 +24,21 @@ app.use(cookieParser());
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 app.use(express.static(PUBLIC_DIR));
 
-// Auth & health routes do not need DB initialization to render the login screen
+function getAdminPassword() {
+  return process.env.ADMIN_PASSWORD || 'admin123';
+}
+
+function requireAdmin(req, res, next) {
+  const token = req.cookies && req.cookies.gym_session;
+  const session = verifySession(token);
+  if (!session || session.role !== 'admin') {
+    return res.status(401).json({ error: 'Unauthorized. Please login first.' });
+  }
+  req.admin = session;
+  next();
+}
+
+// Auth routes do not require DB initialization to render login UI
 app.post('/api/auth/login', (req, res) => {
   const { password } = req.body || {};
   if (!password || password !== getAdminPassword()) {
@@ -53,30 +68,16 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
-// Ensure DB schema + seed are initialized before handling database-backed API requests
+// Ensure database/Supabase connection is initialized before DB-backed API routes
 app.use('/api', async (req, res, next) => {
   try {
-    await db.initDb();
+    await repo.ensureReady();
     next();
   } catch (err) {
     console.error('Database init failed:', err);
     res.status(500).json({ error: 'Database initialization failed', detail: err.message });
   }
 });
-
-function getAdminPassword() {
-  return process.env.ADMIN_PASSWORD || 'admin123';
-}
-
-function requireAdmin(req, res, next) {
-  const token = req.cookies && req.cookies.gym_session;
-  const session = verifySession(token);
-  if (!session || session.role !== 'admin') {
-    return res.status(401).json({ error: 'Unauthorized. Please login first.' });
-  }
-  req.admin = session;
-  next();
-}
 
 function computeNextValidTill(currentValidTill, durationDays) {
   const today = db.getTodayPKT();
@@ -101,7 +102,7 @@ async function finalizePaidMembership({
   baseUrl = 'http://localhost:3000',
 }) {
   const today = db.getTodayPKT();
-  const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
+  const settings = await repo.getSettings();
   const gymName = settings ? settings.gym_name : 'Iron Fit Gym';
 
   const durationDays = plan ? Number(plan.duration_days) : 30;
@@ -113,27 +114,37 @@ async function finalizePaidMembership({
     : member.valid_till;
 
   if (existingPaymentId) {
-    await db.run(
-      `UPDATE payments SET status = 'PAID', paid_at = $1, reference_id = COALESCE(NULLIF($2, ''), reference_id) WHERE id = $3`,
-      [today, referenceId, existingPaymentId]
-    );
+    await repo.updatePayment(existingPaymentId, {
+      status: 'PAID',
+      paid_at: today,
+      ...(referenceId ? { reference_id: referenceId } : {}),
+    });
   } else {
-    await db.run(
-      `INSERT INTO payments (
-        member_id, member_name, plan_id, plan_name, amount, method, category, reference_id, proof_note, status, paid_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'PAID',$10)`,
-      [member.id, member.name, planId, planName, finalAmount, method, category, referenceId, proofNote, today]
-    );
+    await repo.createPayment({
+      member_id: member.id,
+      member_name: member.name,
+      plan_id: planId,
+      plan_name: planName,
+      amount: finalAmount,
+      method,
+      category,
+      reference_id: referenceId,
+      proof_note: proofNote,
+      status: 'PAID',
+      paid_at: today,
+    });
   }
 
-  await db.run(
-    `UPDATE members
-     SET status = 'PAID', plan_id = $1, plan_name = $2, fee_amount = $3, valid_till = $4, payment_method = $5, updated_at = $6
-     WHERE id = $7`,
-    [planId, planName, finalAmount, nextValidTill, method, new Date().toISOString(), member.id]
-  );
+  const updatedMember = await repo.updateMember(member.id, {
+    status: 'PAID',
+    plan_id: planId,
+    plan_name: planName,
+    fee_amount: finalAmount,
+    valid_till: nextValidTill,
+    payment_method: method,
+    updated_at: new Date().toISOString(),
+  });
 
-  const updatedMember = await db.get('SELECT * FROM members WHERE id = $1', [member.id]);
   const renewUrl = `${baseUrl}/renew/${updatedMember.renew_token}`;
 
   const receiptMsg =
@@ -145,17 +156,15 @@ async function finalizePaidMembership({
     `Digital Card / Renewal Link: ${renewUrl}`;
 
   const delivery = await sendWhatsAppCloudMessage(updatedMember.phone, receiptMsg);
-  await db.run(
-    `INSERT INTO notification_logs (member_id, member_name, phone, type, channel, message, status)
-     VALUES ($1,$2,$3,'PAID_RECEIPT','WHATSAPP',$4,$5)`,
-    [
-      updatedMember.id,
-      updatedMember.name,
-      updatedMember.phone,
-      receiptMsg,
-      delivery.delivered ? 'SENT_CLOUD_API' : 'PREPARED_WA_LINK',
-    ]
-  );
+  await repo.createLog({
+    member_id: updatedMember.id,
+    member_name: updatedMember.name,
+    phone: updatedMember.phone,
+    type: 'PAID_RECEIPT',
+    channel: 'WHATSAPP',
+    message: receiptMsg,
+    status: delivery.delivered ? 'SENT_CLOUD_API' : 'PREPARED_WA_LINK',
+  });
 
   return {
     member: updatedMember,
@@ -167,16 +176,13 @@ async function finalizePaidMembership({
 // ==================== PUBLIC RENEWAL PORTAL APIs ====================
 app.get('/api/public/renew/:token', async (req, res) => {
   try {
-    const member = await db.get('SELECT * FROM members WHERE renew_token = $1', [req.params.token]);
+    const member = await repo.getMemberByToken(req.params.token);
     if (!member) {
       return res.status(404).json({ error: 'Invalid or expired renewal link.' });
     }
-    const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
-    const plansRes = await db.query('SELECT * FROM plans ORDER BY duration_days ASC');
-    const paymentsRes = await db.query(
-      'SELECT id, plan_name, amount, method, category, reference_id, status, paid_at, created_at FROM payments WHERE member_id = $1 ORDER BY id DESC LIMIT 10',
-      [member.id]
-    );
+    const settings = await repo.getSettings();
+    const plans = await repo.listPlans();
+    const recentPayments = await repo.listPaymentsByMember(member.id, 10);
 
     res.json({
       member: {
@@ -205,8 +211,8 @@ app.get('/api/public/renew/:token', async (req, res) => {
         raast_id: settings.raast_id,
         safepay_checkout_url: settings.safepay_checkout_url,
       },
-      plans: plansRes.rows,
-      recentPayments: paymentsRes.rows,
+      plans,
+      recentPayments,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -215,7 +221,7 @@ app.get('/api/public/renew/:token', async (req, res) => {
 
 app.post('/api/public/renew/:token/submit', async (req, res) => {
   try {
-    const member = await db.get('SELECT * FROM members WHERE renew_token = $1', [req.params.token]);
+    const member = await repo.getMemberByToken(req.params.token);
     if (!member) {
       return res.status(404).json({ error: 'Invalid renewal link.' });
     }
@@ -230,40 +236,37 @@ app.post('/api/public/renew/:token/submit', async (req, res) => {
       return res.status(400).json({ error: 'Online payment ka Transaction ID (TID / Reference) darj karein.' });
     }
 
-    let plan = null;
-    if (plan_id) {
-      plan = await db.get('SELECT * FROM plans WHERE id = $1', [Number(plan_id)]);
-    }
+    const plan = plan_id ? await repo.getPlan(plan_id) : null;
     const planName = plan ? plan.name : member.plan_name;
     const planId = plan ? plan.id : member.plan_id;
     const amount = plan ? Number(plan.price) : Number(member.fee_amount);
 
     const paymentStatus = isCash ? 'PENDING' : 'VERIFYING';
-    const inserted = await db.run(
-      `INSERT INTO payments (
-        member_id, member_name, plan_id, plan_name, amount, method, category, reference_id, proof_note, proof_image, status
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-      [
-        member.id,
-        member.name,
-        planId,
-        planName,
-        amount,
-        method,
-        category || 'WALLET',
-        String(reference_id || '').trim(),
-        String(proof_note || '').trim(),
-        String(proof_image || '').slice(0, 2500000),
-        paymentStatus,
-      ]
-    );
+    const createdPayment = await repo.createPayment({
+      member_id: member.id,
+      member_name: member.name,
+      plan_id: planId,
+      plan_name: planName,
+      amount,
+      method,
+      category: category || 'WALLET',
+      reference_id: String(reference_id || '').trim(),
+      proof_note: String(proof_note || '').trim(),
+      proof_image: String(proof_image || '').slice(0, 2500000),
+      status: paymentStatus,
+      paid_at: '',
+    });
 
-    await db.run(
-      `UPDATE members SET status = $1, plan_id = $2, plan_name = $3, fee_amount = $4, payment_method = $5, updated_at = $6 WHERE id = $7`,
-      [paymentStatus, planId, planName, amount, method, new Date().toISOString(), member.id]
-    );
+    await repo.updateMember(member.id, {
+      status: paymentStatus,
+      plan_id: planId,
+      plan_name: planName,
+      fee_amount: amount,
+      payment_method: method,
+      updated_at: new Date().toISOString(),
+    });
 
-    const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
+    const settings = await repo.getSettings();
     const ownerWaMsg =
       `🔔 *New Online Payment Submitted*\n` +
       `Member: *${member.name}* (${member.phone})\n` +
@@ -274,7 +277,7 @@ app.post('/api/public/renew/:token/submit', async (req, res) => {
 
     res.json({
       ok: true,
-      payment_id: inserted.rows[0].id,
+      payment_id: createdPayment.id,
       status: paymentStatus,
       owner_wa_link: buildWhatsAppLink(settings.owner_whatsapp, ownerWaMsg),
     });
@@ -297,18 +300,15 @@ app.post('/api/webhooks/payment', async (req, res) => {
     const { member_id, renew_token, plan_id, amount, method, reference_id } = req.body || {};
     let member = null;
     if (member_id) {
-      member = await db.get('SELECT * FROM members WHERE id = $1', [Number(member_id)]);
+      member = await repo.getMemberById(member_id);
     } else if (renew_token) {
-      member = await db.get('SELECT * FROM members WHERE renew_token = $1', [renew_token]);
+      member = await repo.getMemberByToken(renew_token);
     }
     if (!member) {
       return res.status(404).json({ error: 'Member not found for webhook' });
     }
 
-    const plan = plan_id
-      ? await db.get('SELECT * FROM plans WHERE id = $1', [Number(plan_id)])
-      : await db.get('SELECT * FROM plans WHERE id = $1', [Number(member.plan_id)]);
-
+    const plan = plan_id ? await repo.getPlan(plan_id) : await repo.getPlan(member.plan_id);
     const result = await finalizePaidMembership({
       member,
       plan,
@@ -351,14 +351,14 @@ app.get('/api/dashboard', requireAdmin, async (req, res) => {
   try {
     const baseUrl = getBaseUrl(req);
     const summary = await automation.computeDailySummary(baseUrl);
-    const plansRes = await db.query('SELECT * FROM plans ORDER BY duration_days ASC');
-    const logsRes = await db.query('SELECT * FROM notification_logs ORDER BY id DESC LIMIT 40');
+    const plans = await repo.listPlans();
+    const logs = await repo.listLogs(40);
 
     res.json({
       ...summary,
-      plans: plansRes.rows,
-      logs: logsRes.rows,
-      dbInfo: db.getDbInfo(),
+      plans,
+      logs,
+      dbInfo: repo.getDbInfo(),
       baseUrl,
     });
   } catch (err) {
@@ -377,9 +377,7 @@ app.post('/api/members', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Valid Pakistan WhatsApp number darj karein (e.g. 03001234567).' });
     }
 
-    const plan = plan_id
-      ? await db.get('SELECT * FROM plans WHERE id = $1', [Number(plan_id)])
-      : await db.get('SELECT * FROM plans ORDER BY duration_days ASC LIMIT 1');
+    const plan = plan_id ? await repo.getPlan(plan_id) : await repo.getFirstPlan();
     if (!plan) {
       return res.status(400).json({ error: 'Valid membership plan select karein.' });
     }
@@ -390,40 +388,41 @@ app.post('/api/members', requireAdmin, async (req, res) => {
     const method = payment_method || 'JazzCash';
     const renewToken = crypto.randomBytes(6).toString('hex');
 
-    const inserted = await db.run(
-      `INSERT INTO members (
-        name, phone, email, plan_id, plan_name, fee_amount, join_date, valid_till, status, payment_method, renew_token, notes
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [
-        String(name).trim(),
-        cleanPhone,
-        String(email || '').trim(),
-        plan.id,
-        plan.name,
-        plan.price,
-        joinYmd,
-        validTill,
-        memberStatus,
-        method,
-        renewToken,
-        String(notes || '').trim(),
-      ]
-    );
+    const createdMember = await repo.createMember({
+      name: String(name).trim(),
+      phone: cleanPhone,
+      email: String(email || '').trim(),
+      plan_id: plan.id,
+      plan_name: plan.name,
+      fee_amount: plan.price,
+      join_date: joinYmd,
+      valid_till: validTill,
+      status: memberStatus,
+      payment_method: method,
+      renew_token: renewToken,
+      notes: String(notes || '').trim(),
+    });
 
-    const createdMember = await db.get('SELECT * FROM members WHERE id = $1', [inserted.rows[0].id]);
     const baseUrl = getBaseUrl(req);
     const renewUrl = `${baseUrl}/renew/${createdMember.renew_token}`;
-    const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
+    const settings = await repo.getSettings();
     const gymName = settings ? settings.gym_name : 'Iron Fit Gym';
 
     if (memberStatus === 'PAID') {
       const cat = /cash/i.test(method) ? 'CASH' : /bank|raast|ibft/i.test(method) ? 'BANK' : 'WALLET';
-      await db.run(
-        `INSERT INTO payments (
-          member_id, member_name, plan_id, plan_name, amount, method, category, reference_id, proof_note, status, paid_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'Initial membership payment','PAID',$9)`,
-        [createdMember.id, createdMember.name, plan.id, plan.name, plan.price, method, cat, reference_id || '', joinYmd]
-      );
+      await repo.createPayment({
+        member_id: createdMember.id,
+        member_name: createdMember.name,
+        plan_id: plan.id,
+        plan_name: plan.name,
+        amount: plan.price,
+        method,
+        category: cat,
+        reference_id: reference_id || '',
+        proof_note: 'Initial membership payment',
+        status: 'PAID',
+        paid_at: joinYmd,
+      });
     }
 
     const welcomeMsg =
@@ -433,11 +432,15 @@ app.post('/api/members', requireAdmin, async (req, res) => {
       `Status: *${memberStatus}*\n` +
       `Aapka Digital Member & Online Payment Link: ${renewUrl}`;
 
-    await db.run(
-      `INSERT INTO notification_logs (member_id, member_name, phone, type, channel, message, status)
-       VALUES ($1,$2,$3,'WELCOME','WHATSAPP',$4,'PREPARED_WA_LINK')`,
-      [createdMember.id, createdMember.name, createdMember.phone, welcomeMsg]
-    );
+    await repo.createLog({
+      member_id: createdMember.id,
+      member_name: createdMember.name,
+      phone: createdMember.phone,
+      type: 'WELCOME',
+      channel: 'WHATSAPP',
+      message: welcomeMsg,
+      status: 'PREPARED_WA_LINK',
+    });
 
     res.status(201).json({
       ok: true,
@@ -452,7 +455,7 @@ app.post('/api/members', requireAdmin, async (req, res) => {
 app.patch('/api/members/:id', requireAdmin, async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const existing = await db.get('SELECT * FROM members WHERE id = $1', [id]);
+    const existing = await repo.getMemberById(id);
     if (!existing) return res.status(404).json({ error: 'Member not found' });
 
     const { name, phone, plan_id, valid_till, status, payment_method, notes } = req.body || {};
@@ -461,7 +464,7 @@ app.patch('/api/members/:id', requireAdmin, async (req, res) => {
     let planId = existing.plan_id;
 
     if (plan_id && Number(plan_id) !== Number(existing.plan_id)) {
-      const plan = await db.get('SELECT * FROM plans WHERE id = $1', [Number(plan_id)]);
+      const plan = await repo.getPlan(plan_id);
       if (plan) {
         planId = plan.id;
         planName = plan.name;
@@ -470,26 +473,19 @@ app.patch('/api/members/:id', requireAdmin, async (req, res) => {
     }
 
     const cleanPhone = phone ? normalizePakistanPhone(phone) : existing.phone;
-    await db.run(
-      `UPDATE members
-       SET name = $1, phone = $2, plan_id = $3, plan_name = $4, fee_amount = $5, valid_till = $6, status = $7, payment_method = $8, notes = $9, updated_at = $10
-       WHERE id = $11`,
-      [
-        name !== undefined ? String(name).trim() : existing.name,
-        cleanPhone,
-        planId,
-        planName,
-        feeAmount,
-        valid_till || existing.valid_till,
-        status || existing.status,
-        payment_method || existing.payment_method,
-        notes !== undefined ? String(notes) : existing.notes,
-        new Date().toISOString(),
-        id,
-      ]
-    );
+    const updated = await repo.updateMember(id, {
+      name: name !== undefined ? String(name).trim() : existing.name,
+      phone: cleanPhone,
+      plan_id: planId,
+      plan_name: planName,
+      fee_amount: feeAmount,
+      valid_till: valid_till || existing.valid_till,
+      status: status || existing.status,
+      payment_method: payment_method || existing.payment_method,
+      notes: notes !== undefined ? String(notes) : existing.notes,
+      updated_at: new Date().toISOString(),
+    });
 
-    const updated = await db.get('SELECT * FROM members WHERE id = $1', [id]);
     res.json({ ok: true, member: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -498,9 +494,7 @@ app.patch('/api/members/:id', requireAdmin, async (req, res) => {
 
 app.delete('/api/members/:id', requireAdmin, async (req, res) => {
   try {
-    const id = Number(req.params.id);
-    await db.run('DELETE FROM payments WHERE member_id = $1', [id]);
-    await db.run('DELETE FROM members WHERE id = $1', [id]);
+    await repo.deleteMember(req.params.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -509,14 +503,11 @@ app.delete('/api/members/:id', requireAdmin, async (req, res) => {
 
 app.post('/api/members/:id/mark-paid', requireAdmin, async (req, res) => {
   try {
-    const id = Number(req.params.id);
-    const member = await db.get('SELECT * FROM members WHERE id = $1', [id]);
+    const member = await repo.getMemberById(req.params.id);
     if (!member) return res.status(404).json({ error: 'Member not found' });
 
     const { plan_id, method, category, reference_id, amount, extend_validity } = req.body || {};
-    const plan = plan_id
-      ? await db.get('SELECT * FROM plans WHERE id = $1', [Number(plan_id)])
-      : await db.get('SELECT * FROM plans WHERE id = $1', [Number(member.plan_id)]);
+    const plan = plan_id ? await repo.getPlan(plan_id) : await repo.getPlan(member.plan_id);
 
     const finalMethod = method || member.payment_method || 'JazzCash';
     const finalCat =
@@ -542,24 +533,20 @@ app.post('/api/members/:id/mark-paid', requireAdmin, async (req, res) => {
 
 app.post('/api/payments/:id/verify', requireAdmin, async (req, res) => {
   try {
-    const paymentId = Number(req.params.id);
     const { action } = req.body || {};
-    const payment = await db.get('SELECT * FROM payments WHERE id = $1', [paymentId]);
+    const payment = await repo.getPaymentById(req.params.id);
     if (!payment) return res.status(404).json({ error: 'Payment record not found' });
 
-    const member = await db.get('SELECT * FROM members WHERE id = $1', [payment.member_id]);
+    const member = await repo.getMemberById(payment.member_id);
     if (!member) return res.status(404).json({ error: 'Member not found' });
 
     if (action === 'reject') {
-      await db.run("UPDATE payments SET status = 'REJECTED' WHERE id = $1", [paymentId]);
-      await db.run("UPDATE members SET status = 'PENDING', updated_at = $1 WHERE id = $2", [
-        new Date().toISOString(),
-        member.id,
-      ]);
+      await repo.updatePayment(payment.id, { status: 'REJECTED' });
+      await repo.updateMember(member.id, { status: 'PENDING', updated_at: new Date().toISOString() });
       return res.json({ ok: true, status: 'REJECTED' });
     }
 
-    const plan = await db.get('SELECT * FROM plans WHERE id = $1', [Number(payment.plan_id || member.plan_id)]);
+    const plan = await repo.getPlan(payment.plan_id || member.plan_id);
     const result = await finalizePaidMembership({
       member,
       plan,
@@ -585,11 +572,12 @@ app.post('/api/plans', requireAdmin, async (req, res) => {
     if (!name || !duration_days || !price) {
       return res.status(400).json({ error: 'Plan name, days aur PKR price zaroori hain.' });
     }
-    const inserted = await db.run(
-      'INSERT INTO plans (name, duration_days, price) VALUES ($1, $2, $3) RETURNING *',
-      [String(name).trim(), Number(duration_days), Number(price)]
-    );
-    res.status(201).json({ ok: true, plan: inserted.rows[0] });
+    const plan = await repo.createPlan({
+      name: String(name).trim(),
+      duration_days: Number(duration_days),
+      price: Number(price),
+    });
+    res.status(201).json({ ok: true, plan });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -597,14 +585,12 @@ app.post('/api/plans', requireAdmin, async (req, res) => {
 
 app.patch('/api/plans/:id', requireAdmin, async (req, res) => {
   try {
-    const id = Number(req.params.id);
     const { name, duration_days, price } = req.body || {};
-    await db.run('UPDATE plans SET name = $1, duration_days = $2, price = $3 WHERE id = $4', [
-      String(name).trim(),
-      Number(duration_days),
-      Number(price),
-      id,
-    ]);
+    await repo.updatePlan(req.params.id, {
+      name: String(name).trim(),
+      duration_days: Number(duration_days),
+      price: Number(price),
+    });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -613,7 +599,7 @@ app.patch('/api/plans/:id', requireAdmin, async (req, res) => {
 
 app.delete('/api/plans/:id', requireAdmin, async (req, res) => {
   try {
-    await db.run('DELETE FROM plans WHERE id = $1', [Number(req.params.id)]);
+    await repo.deletePlan(req.params.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -623,53 +609,29 @@ app.delete('/api/plans/:id', requireAdmin, async (req, res) => {
 app.put('/api/settings', requireAdmin, async (req, res) => {
   try {
     const s = req.body || {};
-    const existing = await db.get('SELECT id FROM gym_settings LIMIT 1');
+    const existing = await repo.getSettings();
     if (!existing) return res.status(404).json({ error: 'Settings row missing' });
 
-    await db.run(
-      `UPDATE gym_settings SET
-        gym_name = $1,
-        owner_name = $2,
-        owner_whatsapp = $3,
-        owner_email = $4,
-        jazzcash_number = $5,
-        jazzcash_title = $6,
-        easypaisa_number = $7,
-        easypaisa_title = $8,
-        nayapay_sadapay = $9,
-        bank_name = $10,
-        bank_account_title = $11,
-        bank_iban = $12,
-        raast_id = $13,
-        safepay_checkout_url = $14,
-        auto_reminder_enabled = $15,
-        auto_daily_report_enabled = $16,
-        auto_expire_enabled = $17,
-        updated_at = $18
-       WHERE id = $19`,
-      [
-        s.gym_name || 'Iron Fit Gym Pakistan',
-        s.owner_name || 'Gym Owner',
-        normalizePakistanPhone(s.owner_whatsapp || '923001234567'),
-        s.owner_email || '',
-        s.jazzcash_number || '',
-        s.jazzcash_title || '',
-        s.easypaisa_number || '',
-        s.easypaisa_title || '',
-        s.nayapay_sadapay || '',
-        s.bank_name || '',
-        s.bank_account_title || '',
-        s.bank_iban || '',
-        s.raast_id || '',
-        s.safepay_checkout_url || '',
-        Boolean(s.auto_reminder_enabled),
-        Boolean(s.auto_daily_report_enabled),
-        Boolean(s.auto_expire_enabled),
-        new Date().toISOString(),
-        existing.id,
-      ]
-    );
-    const updated = await db.get('SELECT * FROM gym_settings LIMIT 1');
+    const updated = await repo.updateSettings(existing.id, {
+      gym_name: s.gym_name || 'Iron Fit Gym Pakistan',
+      owner_name: s.owner_name || 'Gym Owner',
+      owner_whatsapp: normalizePakistanPhone(s.owner_whatsapp || '923001234567'),
+      owner_email: s.owner_email || '',
+      jazzcash_number: s.jazzcash_number || '',
+      jazzcash_title: s.jazzcash_title || '',
+      easypaisa_number: s.easypaisa_number || '',
+      easypaisa_title: s.easypaisa_title || '',
+      nayapay_sadapay: s.nayapay_sadapay || '',
+      bank_name: s.bank_name || '',
+      bank_account_title: s.bank_account_title || '',
+      bank_iban: s.bank_iban || '',
+      raast_id: s.raast_id || '',
+      safepay_checkout_url: s.safepay_checkout_url || '',
+      auto_reminder_enabled: Boolean(s.auto_reminder_enabled),
+      auto_daily_report_enabled: Boolean(s.auto_daily_report_enabled),
+      auto_expire_enabled: Boolean(s.auto_expire_enabled),
+      updated_at: new Date().toISOString(),
+    });
     res.json({ ok: true, settings: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });

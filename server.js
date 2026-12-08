@@ -1,13 +1,13 @@
 const cron = require('node-cron');
 const app = require('./src/app');
-const db = require('./src/db');
+const repo = require('./src/repo');
 const automation = require('./src/automation');
 
 const PORT = Number(process.env.PORT || 3000);
 
 async function start() {
-  await db.initDb();
-  const dbInfo = db.getDbInfo();
+  await repo.ensureReady();
+  const dbInfo = repo.getDbInfo();
 
   // Schedule daily automation at 08:00 AM Pakistan Standard Time (Asia/Karachi)
   cron.schedule(

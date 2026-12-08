@@ -1,4 +1,5 @@
 const db = require('./db');
+const repo = require('./repo');
 const { daysUntil, formatPKR, buildWhatsAppLink, sendWhatsAppCloudMessage } = require('./utils');
 
 function boolFlag(val) {
@@ -7,11 +8,11 @@ function boolFlag(val) {
 
 async function computeDailySummary(baseUrl = 'http://localhost:3000') {
   const today = db.getTodayPKT();
-  const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
-  const membersRes = await db.query('SELECT * FROM members ORDER BY id DESC');
-  const paymentsRes = await db.query('SELECT * FROM payments ORDER BY id DESC LIMIT 100');
+  const settings = await repo.getSettings();
+  const rawMembers = await repo.listMembers();
+  const payments = await repo.listPayments(100);
 
-  const members = membersRes.rows.map((m) => {
+  const members = rawMembers.map((m) => {
     const dLeft = daysUntil(m.valid_till, today);
     const renewUrl = `${baseUrl}/renew/${m.renew_token}`;
     return { ...m, days_left: dLeft, renew_url: renewUrl };
@@ -39,7 +40,7 @@ async function computeDailySummary(baseUrl = 'http://localhost:3000') {
       };
     });
 
-  const paidPayments = paymentsRes.rows.filter((p) => p.status === 'PAID');
+  const paidPayments = payments.filter((p) => p.status === 'PAID');
   const totalCollected = paidPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
   return {
@@ -57,21 +58,18 @@ async function computeDailySummary(baseUrl = 'http://localhost:3000') {
     },
     expiringIn2Days,
     members,
-    payments: paymentsRes.rows,
+    payments,
   };
 }
 
 async function runAutoExpireJob() {
-  const settings = await db.get('SELECT * FROM gym_settings LIMIT 1');
+  const settings = await repo.getSettings();
   if (settings && !boolFlag(settings.auto_expire_enabled)) {
     return { skipped: true, updated: 0 };
   }
   const today = db.getTodayPKT();
-  const res = await db.run(
-    `UPDATE members SET status = 'EXPIRED', updated_at = $1 WHERE status = 'PAID' AND valid_till < $2`,
-    [new Date().toISOString(), today]
-  );
-  return { skipped: false, updated: res.rowCount || 0 };
+  const updated = await repo.expireOldPaidMembers(today);
+  return { skipped: false, updated };
 }
 
 async function runTwoDayReminderJob({ baseUrl = 'http://localhost:3000', force = false } = {}) {
@@ -82,22 +80,22 @@ async function runTwoDayReminderJob({ baseUrl = 'http://localhost:3000', force =
   }
 
   const today = summary.today;
-  const sentTodayRes = await db.query(
-    `SELECT member_id FROM notification_logs WHERE type = 'REMINDER_2D' AND substr(CAST(sent_at AS TEXT), 1, 10) = $1`,
-    [today]
-  );
-  const alreadySentIds = new Set(sentTodayRes.rows.map((r) => Number(r.member_id)));
+  const alreadySentIds = await repo.getReminderMemberIdsSentOnDate(today);
 
   const results = [];
   for (const m of summary.expiringIn2Days) {
     if (!force && alreadySentIds.has(Number(m.id))) continue;
     const delivery = await sendWhatsAppCloudMessage(m.phone, m.reminder_message);
     const statusLabel = delivery.delivered ? 'SENT_CLOUD_API' : 'PREPARED_WA_LINK';
-    await db.run(
-      `INSERT INTO notification_logs (member_id, member_name, phone, type, channel, message, status)
-       VALUES ($1, $2, $3, 'REMINDER_2D', 'WHATSAPP', $4, $5)`,
-      [m.id, m.name, m.phone, m.reminder_message, statusLabel]
-    );
+    await repo.createLog({
+      member_id: m.id,
+      member_name: m.name,
+      phone: m.phone,
+      type: 'REMINDER_2D',
+      channel: 'WHATSAPP',
+      message: m.reminder_message,
+      status: statusLabel,
+    });
     results.push({
       member_id: m.id,
       name: m.name,
@@ -134,11 +132,15 @@ async function runDailyOwnerReportJob({ baseUrl = 'http://localhost:3000', force
   const delivery = await sendWhatsAppCloudMessage(ownerPhone, reportMessage);
   const statusLabel = delivery.delivered ? 'SENT_CLOUD_API' : 'PREPARED_WA_LINK';
 
-  await db.run(
-    `INSERT INTO notification_logs (member_id, member_name, phone, type, channel, message, status)
-     VALUES (NULL, $1, $2, 'DAILY_REPORT', 'WHATSAPP', $3, $4)`,
-    [settings ? settings.owner_name : 'Gym Owner', ownerPhone, reportMessage, statusLabel]
-  );
+  await repo.createLog({
+    member_id: null,
+    member_name: settings ? settings.owner_name : 'Gym Owner',
+    phone: ownerPhone,
+    type: 'DAILY_REPORT',
+    channel: 'WHATSAPP',
+    message: reportMessage,
+    status: statusLabel,
+  });
 
   return {
     skipped: false,

@@ -80,3 +80,15 @@ CREATE TABLE IF NOT EXISTS notification_logs (
   status TEXT NOT NULL DEFAULT 'PREPARED',
   sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Allow Supabase API keys (anon & service_role) to access these tables
+ALTER TABLE gym_settings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE plans DISABLE ROW LEVEL SECURITY;
+ALTER TABLE members DISABLE ROW LEVEL SECURITY;
+ALTER TABLE payments DISABLE ROW LEVEL SECURITY;
+ALTER TABLE notification_logs DISABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+
