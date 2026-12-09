@@ -59,7 +59,10 @@ async function loadPortal() {
   try {
     const res = await fetch(`/api/public/renew/${encodeURIComponent(token)}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Link not found');
+    if (!res.ok) {
+      const msg = data.detail ? `${data.error || 'Error'}: ${data.detail}` : data.error || 'Link not found';
+      throw new Error(msg);
+    }
 
     portalData = data;
     document.getElementById('loadingBox').classList.add('hidden');

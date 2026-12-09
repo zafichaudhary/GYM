@@ -2,11 +2,21 @@ const https = require('https');
 const { URL } = require('url');
 
 function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_PROJECT_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/$/, '');
   const key = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
     process.env.SUPABASE_KEY ||
     ''
   ).trim();

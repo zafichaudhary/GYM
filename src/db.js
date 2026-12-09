@@ -55,12 +55,22 @@ async function getConnection() {
           parsed.hostname.endsWith('.supabase.co') &&
           !parsed.hostname.includes('pooler.supabase.com')
         ) {
+          const detectedKeys = [
+            'SUPABASE_URL',
+            'NEXT_PUBLIC_SUPABASE_URL',
+            'SUPABASE_SERVICE_ROLE_KEY',
+            'SUPABASE_ANON_KEY',
+            'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+            'DATABASE_URL',
+          ]
+            .filter((k) => Boolean(process.env[k] && String(process.env[k]).trim()))
+            .join(', ');
           throw new Error(
-            `Wrong Supabase host (${parsed.hostname}). Use the IPv4 Transaction Pooler URI instead: postgresql://postgres.fsooxerlkkavjucmvsch:[PASSWORD]@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres`
+            `DATABASE_URL has wrong host (${parsed.hostname}). Detected env vars: [${detectedKeys || 'none'}]. Remove DATABASE_URL and set SUPABASE_URL + SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY) in Vercel, then Redeploy.`
           );
         }
       } catch (parseErr) {
-        if (parseErr.message.includes('Wrong Supabase host')) throw parseErr;
+        if (parseErr.message.includes('DATABASE_URL has wrong host')) throw parseErr;
       }
       const isLocal = connStr.includes('localhost') || connStr.includes('127.0.0.1');
       pgPool = new Pool({

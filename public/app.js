@@ -30,7 +30,8 @@ async function api(url, options = {}) {
     if (res.status === 401 && !url.includes('/auth/')) {
       showLogin();
     }
-    throw new Error(data.error || 'Request failed');
+    const msg = data.detail ? `${data.error || 'Error'}: ${data.detail}` : data.error || 'Request failed';
+    throw new Error(msg);
   }
   return data;
 }
